@@ -1,0 +1,3 @@
+include LICENSE README.md Makefile
+recursive-include src/roccoro/csrc *.h *.cpp *.hip Makefile
+recursive-include tests *.py

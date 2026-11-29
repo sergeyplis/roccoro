@@ -30,7 +30,7 @@ On AMD Strix Halo (`gfx1151` / Radeon 8060S), PyTorch ROCm's MIOpen backend stal
 
 ### 1. Install `roccoro`
 ```bash
-pip install git+https://github.com/sergeyplis/roccoro.git
+pip install roccoro
 ```
 
 ### 2. Build the native HIP binary (auto-detects your GPU arch via `rocminfo`)
@@ -44,7 +44,7 @@ This compiles `roccoro-engine` and installs it to `~/.cache/roccoro/roccoro-engi
 ### 3. One-time weight export from `hexgrad/Kokoro-82M`
 Only this one-time conversion step needs `torch` + `kokoro` (you can run it in a throwaway venv if you want your inference environment 100% torch-free):
 ```bash
-pip install "roccoro[export] @ git+https://github.com/sergeyplis/roccoro.git"
+pip install "roccoro[export]"
 roccoro export-weights
 ```
 This folds `weight_norm` and writes a compact ~199 MiB 64-byte-aligned `~/.cache/roccoro/kokoro_v1_fp32.khip`.
