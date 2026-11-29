@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+*.o
+*.khip
+*.wav
+*.opus
+src/roccoro/csrc/roccoro-engine
+src/roccoro/csrc/kokoro_hip_cli
+src/roccoro/csrc/kokoro_bench_hip
+src/roccoro/csrc/verify_fixture

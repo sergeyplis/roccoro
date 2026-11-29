@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "roccoro"
+version = "0.1.0"
+description = "Native ROCm/HIP Kokoro-82M TTS engine (~245x real-time on AMD Strix Halo / RDNA3+ with zero PyTorch or ONNX Runtime at inference)."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Sergey Plis" }]
+requires-python = ">=3.10"
+keywords = ["tts", "kokoro", "rocm", "hip", "amd", "strix-halo", "gfx1151", "speech-synthesis"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "numpy>=1.24",
+    "huggingface-hub>=0.24",
+    "tqdm>=4.66",
+    "misaki[en]>=0.9.4",
+]
+
+[project.optional-dependencies]
+export = [
+    "kokoro>=0.9.4",
+    "torch>=2.4",
+]
+
+[project.urls]
+Homepage = "https://github.com/sergeyplis/roccoro"
+Repository = "https://github.com/sergeyplis/roccoro"
+Issues = "https://github.com/sergeyplis/roccoro/issues"
+
+[project.scripts]
+roccoro = "roccoro.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+roccoro = ["csrc/*.h", "csrc/*.cpp", "csrc/*.hip", "csrc/Makefile"]
