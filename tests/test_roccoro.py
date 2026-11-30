@@ -26,6 +26,15 @@ class TestRoccoro(unittest.TestCase):
         self.assertNotIn("torch", sys.modules)
         self.assertNotIn("onnxruntime", sys.modules)
         self.assertNotIn("kokoro", sys.modules)
+        self.assertNotIn("huggingface_hub", sys.modules)
+        self.assertNotIn("phonemizer", sys.modules)
+
+    def test_ctypes_espeak_ipa_conversion(self):
+        from roccoro.engine import _CtypesEspeakFallback
+
+        self.assertEqual(_CtypesEspeakFallback.convert_ipa("ɹəkˈɔːɹo^ʊ", british=False), "ɹəkˈɔɹO")
+        self.assertEqual(_CtypesEspeakFallback.convert_ipa("mˈʌmbl\u0329bˌiː", british=False), "mˈʌmbᵊlbˌi")
+        self.assertEqual(_CtypesEspeakFallback.convert_ipa("stɹˈɪks", british=False), "stɹˈɪks")
 
     def test_phonemes_to_token_ids(self):
         ids = roccoro.phonemes_to_token_ids("həlˈoʊ", roccoro.BUILTIN_KOKORO_VOCAB)

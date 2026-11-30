@@ -17,7 +17,7 @@ import zipfile
 
 import numpy as np
 
-from .engine import KOKORO_REPO, cache_dir, load_voice_pack
+from .engine import KOKORO_REPO, cache_dir, download_hf_file, load_voice_pack
 
 KHIP_MAGIC = b"KHIP"
 KHIP_VERSION = 1
@@ -337,11 +337,9 @@ def export_weights(
     dump_fixture: str | Path | None = None,
     fixture_phonemes: str = "həlˈoʊ fɹʌm kəkˈɔːɹoʊ ˌɔn stɹˈɪks hˈeɪloʊ",
 ) -> Path:
-    """Export folded Kokoro-82M FP32 weights into a `.khip` file without PyTorch."""
-    from huggingface_hub import hf_hub_download
-
+    """Export folded Kokoro-82M FP32 weights into a `.khip` file without PyTorch or huggingface_hub."""
     target = Path(out_path).expanduser() if out_path else cache_dir() / "kokoro_v1_fp32.khip"
-    pth_path = Path(hf_hub_download(repo_id, "kokoro-v1_0.pth"))
+    pth_path = download_hf_file(repo_id, "kokoro-v1_0.pth", show_progress=True)
     flat_state = load_kokoro_pth_numpy(pth_path)
     weights = collect_folded_weights_numpy(flat_state)
     write_khip(target, weights)

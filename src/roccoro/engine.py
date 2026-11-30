@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import atexit
+import ctypes
 import importlib
-import json
 import os
 from pathlib import Path
 import re
@@ -13,6 +13,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 import wave
@@ -135,15 +136,67 @@ def is_available() -> bool:
 
 
 def load_kokoro_vocab() -> dict[str, int]:
-    """Load Kokoro vocab offline (local HF cache if present, else the exact built-in map)."""
-    try:
-        from huggingface_hub import hf_hub_download
+    """Return the exact Kokoro-82M phoneme vocabulary map (100% offline)."""
+    return dict(BUILTIN_KOKORO_VOCAB)
 
-        cfg_path = hf_hub_download(KOKORO_REPO, "config.json", local_files_only=True)
-        with open(cfg_path, encoding="utf-8") as f:
-            return json.load(f)["vocab"]
+
+def download_hf_file(
+    repo_id: str,
+    filename: str,
+    dest: Path | None = None,
+    show_progress: bool = False,
+) -> Path:
+    """Download a file from Hugging Face using stdlib `urllib.request` with local caching.
+
+    Also reuses any existing `~/.cache/huggingface/hub/` snapshot offline if present.
+    """
+    target = dest if dest is not None else cache_dir() / "hf" / repo_id.replace("/", "--") / filename
+    if target.is_file() and target.stat().st_size > 0:
+        return target
+
+    # Reuse existing Hugging Face hub snapshot if already downloaded on this machine
+    hf_home = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface")).expanduser()
+    snap_root = hf_home / "hub" / f"models--{repo_id.replace('/', '--')}" / "snapshots"
+    if snap_root.is_dir():
+        for snap in sorted(snap_root.iterdir(), reverse=True):
+            cand = snap / filename
+            if cand.is_file() and cand.stat().st_size > 0:
+                return cand
+
+    url = f"https://huggingface.co/{repo_id}/resolve/main/{filename}"
+    headers = {"User-Agent": "roccoro/0.1"}
+    token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_name(f".{target.name}.{os.getpid()}.part")
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            total = int(resp.headers.get("Content-Length") or 0)
+            pbar = tqdm(
+                total=total or None,
+                unit="B",
+                unit_scale=True,
+                desc=f"Downloading {Path(filename).name}",
+                disable=not show_progress,
+            )
+            try:
+                with tmp_path.open("wb") as out_f:
+                    while True:
+                        chunk = resp.read(1 << 20)
+                        if not chunk:
+                            break
+                        out_f.write(chunk)
+                        pbar.update(len(chunk))
+            finally:
+                pbar.close()
+        os.replace(tmp_path, target)
     except Exception:
-        return dict(BUILTIN_KOKORO_VOCAB)
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return target
 
 
 def _read_pt_tensor_no_torch(pt_path: Path) -> np.ndarray:
@@ -173,9 +226,7 @@ def _load_single_voice_np(voice: str) -> np.ndarray:
         if cached_bin.is_file():
             return np.fromfile(cached_bin, dtype=np.float32).reshape(-1, 256)
 
-    from huggingface_hub import hf_hub_download
-
-    pt_path = Path(hf_hub_download(KOKORO_REPO, f"voices/{voice}.pt"))
+    pt_path = download_hf_file(KOKORO_REPO, f"voices/{voice}.pt")
     arr = _read_pt_tensor_no_torch(pt_path)
     cached_bin = cache_dir() / "voices" / f"{voice}.bin"
     try:
@@ -256,6 +307,110 @@ def _ensure_spacy_en_model(model_name: str = "en_core_web_sm") -> None:
         raise RuntimeError(f"Failed to fetch spaCy model {model_name}: {last_err}") from last_err
 
 
+_ESPEAK_LOCK = threading.Lock()
+_ESPEAK_LIB: ctypes.CDLL | None = None
+_ESPEAK_VOICE: bytes | None = None
+
+
+def _get_espeak_lib() -> ctypes.CDLL:
+    global _ESPEAK_LIB
+    if _ESPEAK_LIB is not None:
+        return _ESPEAK_LIB
+    import espeakng_loader
+
+    lib = ctypes.CDLL(espeakng_loader.get_library_path())
+    lib.espeak_Initialize.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+    lib.espeak_Initialize.restype = ctypes.c_int
+    lib.espeak_SetVoiceByName.argtypes = [ctypes.c_char_p]
+    lib.espeak_SetVoiceByName.restype = ctypes.c_int
+    lib.espeak_TextToPhonemes.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_int, ctypes.c_int]
+    lib.espeak_TextToPhonemes.restype = ctypes.c_char_p
+    # AUDIO_OUTPUT_SYNCHRONOUS=2, espeakINITIALIZE_DONT_EXIT=0x8000
+    sr = lib.espeak_Initialize(2, 0, espeakng_loader.get_data_path().encode("utf-8"), 0x8000)
+    if sr < 0:
+        raise RuntimeError(f"espeak_Initialize failed (code {sr})")
+    _ESPEAK_LIB = lib
+    return lib
+
+
+class _CtypesEspeakFallback:
+    """Direct ctypes espeak-ng fallback matching `misaki.espeak.EspeakFallback` without `phonemizer`."""
+
+    E2M = sorted(
+        {
+            "\u0294\u02ccn\u0329": "\u0294n",
+            "\u0294n\u0329": "\u0294n",
+            "a^\u026a": "I",
+            "a^\u028a": "W",
+            "d^\u0292": "\u02a4",
+            "e^\u026a": "A",
+            "e": "A",
+            "t^\u0283": "\u02a7",
+            "\u0254^\u026a": "Y",
+            "\u0259^l": "\u1d4al",
+            "\u02b2o": "jo",
+            "\u02b2\u0259": "j\u0259",
+            "\u02b2": "",
+            "\u025a": "\u0259\u0279",
+            "r": "\u0279",
+            "x": "k",
+            "\u00e7": "k",
+            "\u0250": "\u0259",
+            "\u026c": "l",
+            "\u0303": "",
+        }.items(),
+        key=lambda kv: -len(kv[0]),
+    )
+    _PHONEME_MODE = 2 | 0x80 | (ord("^") << 8)  # IPA + '^' tie marker
+
+    def __init__(self, british: bool = False):
+        self.british = british
+        self._voice = b"en-gb" if british else b"en-us"
+        with _ESPEAK_LOCK:
+            _get_espeak_lib()
+
+    @classmethod
+    def convert_ipa(cls, raw_ipa: str, british: bool = False) -> str:
+        ps = raw_ipa.strip()
+        for old, new in cls.E2M:
+            ps = ps.replace(old, new)
+        ps = re.sub(r"(\S)\u0329", "\u1d4a\\1", ps).replace("\u0329", "")
+        if british:
+            ps = ps.replace("e^\u0259", "\u025b\u02d0").replace("i\u0259", "\u026a\u0259").replace("\u0259^\u028a", "Q")
+        else:
+            ps = (
+                ps.replace("o^\u028a", "O")
+                .replace("\u025c\u02d0\u0279", "\u025c\u0279")
+                .replace("\u025c\u02d0", "\u025c\u0279")
+                .replace("\u026a\u0259", "i\u0259")
+                .replace("\u02d0", "")
+            )
+        ps = ps.replace("o", "\u0254").replace("\u027e", "T").replace("\u0294", "t")
+        return ps.replace("^", "")
+
+    def __call__(self, token) -> tuple[str | None, int | None]:
+        global _ESPEAK_VOICE
+        text = getattr(token, "text", str(token))
+        if not text:
+            return None, None
+        buf = ctypes.create_string_buffer(text.encode("utf-8"))
+        ptr = ctypes.c_void_p(ctypes.addressof(buf))
+        parts: list[str] = []
+        with _ESPEAK_LOCK:
+            lib = _get_espeak_lib()
+            if _ESPEAK_VOICE != self._voice:
+                lib.espeak_SetVoiceByName(self._voice)
+                _ESPEAK_VOICE = self._voice
+            while ptr.value:
+                out = lib.espeak_TextToPhonemes(ctypes.byref(ptr), 1, self._PHONEME_MODE)
+                if out:
+                    parts.append(out.decode("utf-8", errors="replace"))
+        raw = " ".join(parts).strip()
+        if not raw:
+            return None, None
+        return self.convert_ipa(raw, british=self.british), 2
+
+
 class MisakiG2P:
     """Lightweight Misaki G2P wrapper matching Kokoro KPipeline tokenization without torch."""
 
@@ -266,10 +421,10 @@ class MisakiG2P:
         self.lang_code = lang
         if lang in ("a", "b"):
             _ensure_spacy_en_model("en_core_web_sm")
-            from misaki import en, espeak
+            from misaki import en
 
             try:
-                fallback = espeak.EspeakFallback(british=(lang == "b"))
+                fallback = _CtypesEspeakFallback(british=(lang == "b"))
             except Exception:
                 fallback = None
             self.g2p = en.G2P(trf=False, british=(lang == "b"), fallback=fallback, unk="")
