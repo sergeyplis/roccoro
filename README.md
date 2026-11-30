@@ -30,7 +30,20 @@ On AMD Strix Halo (`gfx1151` / Radeon 8060S), PyTorch ROCm's MIOpen backend stal
 
 ### Instant 1-command `uvx` demo (~84 MB download, zero PyTorch or CUDA!)
 ```bash
-uvx roccoro "Hello from Strix Halo at two hundred forty five times real time!" -o hello.wav
+# Quick 1-sentence check (~130x RT at batch=1):
+uvx roccoro "Hello from Strix Halo!" -o hello.wav
+
+# Batched 1-minute demo (~237x RT GPU — 61s of audio in 0.28s):
+uvx roccoro -o demo.wav << 'EOF'
+Hello from AMD Strix Halo running Kokoro eighty-two million natively on ROCm HIP.
+Custom wave thirty-two matrix kernels and a single-launch persistent bidirectional LSTM push all forty compute units right to the roofline.
+There is no PyTorch, no ONNX Runtime, and no MIOpen anywhere in this pipeline, using only eight hundred thirty megabytes of unified memory.
+That leaves plenty of room to keep an eighty-five gigabyte local language model loaded right alongside it.
+A nine-hour audiobook renders in about two minutes at over two hundred times real time.
+Even a single command with uvx compiles the native engine, exports the weights in pure NumPy, and starts speaking right away.
+Welcome to fast, private, completely local speech synthesis on Ryzen AI Max Plus.
+Every phoneme, pause, and harmonic is computed directly on the GPU at full float thirty-two duration precision.
+EOF
 ```
 On first run, `roccoro` automatically compiles `roccoro-engine` for your GPU arch (~6 s), downloads & folds `Kokoro-82M` weights in pure NumPy (~199 MiB, zero PyTorch), and caches everything under `~/.cache/roccoro/`.
 
