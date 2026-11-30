@@ -31,7 +31,7 @@ On AMD Strix Halo (`gfx1151` / Radeon 8060S), PyTorch ROCm's MIOpen backend stal
 ### Instant 1-command `uvx` demo (~84 MB download, zero PyTorch or CUDA!)
 ```bash
 # Quick 1-sentence check (~130x RT at batch=1):
-uvx roccoro "Hello from Strix Halo!" -o hello.wav
+uvx roccoro "Hello from Strix Halo at two hundred forty five times real time!" -o hello.wav
 
 # Batched 1-minute demo (~237x RT GPU — 61s of audio in 0.28s):
 uvx roccoro -o demo.wav << 'EOF'
