@@ -135,11 +135,11 @@ def is_available() -> bool:
 
 
 def load_kokoro_vocab() -> dict[str, int]:
-    """Load Kokoro vocab from Hugging Face cache when available, falling back to the built-in map."""
+    """Load Kokoro vocab offline (local HF cache if present, else the exact built-in map)."""
     try:
         from huggingface_hub import hf_hub_download
 
-        cfg_path = hf_hub_download(KOKORO_REPO, "config.json")
+        cfg_path = hf_hub_download(KOKORO_REPO, "config.json", local_files_only=True)
         with open(cfg_path, encoding="utf-8") as f:
             return json.load(f)["vocab"]
     except Exception:
