@@ -124,6 +124,30 @@ class TestRoccoro(unittest.TestCase):
         self.assertEqual(cli.main(["--version"]), 0)
         self.assertEqual(cli.main(["info"]), 0)
 
+    def test_numpy_weight_norm_folding_and_khip_write(self):
+        from roccoro.export import collect_folded_weights_numpy, write_khip
+
+        v = np.array([[[3.0, 4.0]], [[0.0, 2.0]]], dtype=np.float32)  # norms: 5.0, 2.0
+        g = np.array([[[10.0]], [[6.0]]], dtype=np.float32)
+        state = {
+            "decoder.conv.weight_v": v,
+            "decoder.conv.weight_g": g,
+            "decoder.conv.bias": np.array([0.5, -0.5], dtype=np.float32),
+            "bert.pooler.dense.weight": np.ones((2, 2), dtype=np.float32),
+            "decoder.adain1.norm.weight": np.ones((2,), dtype=np.float32),
+            "decoder.adain1.norm.bias": np.zeros((2,), dtype=np.float32),
+        }
+        folded = collect_folded_weights_numpy(state)
+        self.assertEqual(set(folded.keys()), {"decoder.conv.weight", "decoder.conv.bias"})
+        expected = np.array([[[6.0, 8.0]], [[0.0, 6.0]]], dtype=np.float32)
+        np.testing.assert_allclose(folded["decoder.conv.weight"], expected, rtol=1e-6)
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "test.khip"
+            write_khip(out, folded)
+            raw = out.read_bytes()
+            self.assertEqual(raw[:4], b"KHIP")
+            self.assertGreater(len(raw), 16 + 2 * 168)
+
 
 if __name__ == "__main__":
     unittest.main()

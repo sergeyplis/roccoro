@@ -93,12 +93,22 @@ def _cmd_synth(argv: list[str]) -> int:
         ap.error("Provide text as an argument, --text-file, or stdin (or run `roccoro --help`).")
         return 2
 
+    bin_path = args.binary or find_engine_binary()
+    if bin_path is None:
+        print("First run: compiling native HIP `roccoro-engine`...", flush=True)
+        bin_path = build_engine()
+
+    weights_path = args.weights or find_weights()
+    if weights_path is None:
+        print("First run: downloading & exporting Kokoro-82M weights (pure NumPy, ~199 MiB)...", flush=True)
+        weights_path = export_weights()
+
     t0 = time.perf_counter()
     with KokoroEngine(
         voice=args.voice,
         lang_code=args.lang,
-        binary_path=args.binary,
-        weights_path=args.weights,
+        binary_path=bin_path,
+        weights_path=weights_path,
         arena_mb=args.arena_mb,
         max_batch=args.max_batch,
     ) as engine:

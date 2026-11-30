@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "roccoro"
-version = "0.1.1"
+version = "0.1.2"
 description = "Native ROCm/HIP Kokoro-82M TTS engine (~245x real-time on AMD Strix Halo / RDNA3+ with zero PyTorch or ONNX Runtime at inference)."
 readme = "README.md"
 license = "MIT"
@@ -22,10 +22,18 @@ dependencies = [
     "numpy>=1.24",
     "huggingface-hub>=0.24",
     "tqdm>=4.66",
-    "misaki[en]>=0.9.4",
+    "misaki>=0.9.4",
+    "spacy>=3.7",
+    "num2words>=0.5.13",
+    "phonemizer-fork>=3.3",
+    "espeakng-loader>=0.2.4",
 ]
 
 [project.optional-dependencies]
+fixture = [
+    "kokoro>=0.9.4",
+    "torch>=2.4",
+]
 export = [
     "kokoro>=0.9.4",
     "torch>=2.4",

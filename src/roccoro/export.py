@@ -1,24 +1,41 @@
-"""One-time Kokoro-82M weight exporter into 64-byte-aligned `.khip` format.
+"""Torch-free Kokoro-82M weight exporter into 64-byte-aligned `.khip` format.
 
-Requires `pip install "roccoro[export]"` (torch + kokoro) only during this one-time
-export step. Inference itself requires neither `torch` nor `kokoro`.
+Downloads `kokoro-v1_0.pth` from Hugging Face and folds all `weight_norm` pairs
+directly in NumPy (zero PyTorch required). Optional `--dump-fixture` still uses
+PyTorch + `kokoro` to generate layer-by-layer reference verification fixtures.
 """
 
 from __future__ import annotations
 
+from collections import OrderedDict
+import io
+import pickle
 import struct
 from pathlib import Path
 from typing import Dict
+import zipfile
 
 import numpy as np
 
-from .engine import KOKORO_REPO, cache_dir
+from .engine import KOKORO_REPO, cache_dir, load_voice_pack
 
 KHIP_MAGIC = b"KHIP"
 KHIP_VERSION = 1
 DTYPE_FP32 = 0
 DTYPE_FP16 = 1
 DTYPE_INT32 = 2
+
+_TORCH_DTYPE_MAP = {
+    "FloatStorage": np.float32,
+    "HalfStorage": np.float16,
+    "DoubleStorage": np.float64,
+    "LongStorage": np.int64,
+    "IntStorage": np.int32,
+    "ShortStorage": np.int16,
+    "CharStorage": np.int8,
+    "ByteStorage": np.uint8,
+    "BoolStorage": np.bool_,
+}
 
 
 def write_khip(path: Path, tensors: Dict[str, np.ndarray]) -> None:
@@ -79,42 +96,89 @@ def write_khip(path: Path, tensors: Dict[str, np.ndarray]) -> None:
             f.write(raw)
 
 
-def collect_folded_weights(model) -> Dict[str, np.ndarray]:
-    """Collect all Kokoro KModel parameters in FP32 with weight_norm explicitly folded."""
-    import torch
+class _RawStorage:
+    __slots__ = ("arr",)
 
+    def __init__(self, arr: np.ndarray):
+        self.arr = arr
+
+
+def _rebuild_tensor_v2(storage, storage_offset, size, stride, requires_grad, backward_hooks, metadata=None):
+    arr = storage.arr
+    if not size:
+        return arr[storage_offset].reshape(()).copy()
+    return np.lib.stride_tricks.as_strided(
+        arr[storage_offset:],
+        shape=tuple(size),
+        strides=tuple(s * arr.itemsize for s in stride),
+    ).copy()
+
+
+def load_kokoro_pth_numpy(pth_path: Path) -> Dict[str, np.ndarray]:
+    """Read `kokoro-v1_0.pth` directly using stdlib `zipfile` + `pickle` + NumPy (zero torch)."""
+    with zipfile.ZipFile(pth_path, "r") as zf:
+        pkl_entries = [n for n in zf.namelist() if n.endswith("data.pkl")]
+        if not pkl_entries:
+            raise ValueError(f"Missing data.pkl in PyTorch checkpoint {pth_path}")
+        pkl_name = pkl_entries[0]
+        prefix = pkl_name.rsplit("data.pkl", 1)[0]
+
+        class _NumpyTorchUnpickler(pickle.Unpickler):
+            def find_class(self, module: str, name: str):
+                if module == "torch._utils" and name == "_rebuild_tensor_v2":
+                    return _rebuild_tensor_v2
+                if module == "collections" and name == "OrderedDict":
+                    return OrderedDict
+                if module == "torch" and name in _TORCH_DTYPE_MAP:
+                    return _TORCH_DTYPE_MAP[name]
+                raise RuntimeError(f"Unsupported checkpoint object: {module}.{name}")
+
+            def persistent_load(self, saved_id):
+                _, dtype, key, _, count = saved_id
+                raw = zf.read(f"{prefix}data/{key}")
+                return _RawStorage(np.frombuffer(raw, dtype=dtype, count=count))
+
+        state = _NumpyTorchUnpickler(io.BytesIO(zf.read(pkl_name))).load()
+
+    flat: Dict[str, np.ndarray] = {}
+    for top, sub in state.items():
+        if isinstance(sub, dict):
+            for sk, arr in sub.items():
+                clean_sk = sk[7:] if sk.startswith("module.") else sk
+                flat[f"{top}.{clean_sk}"] = np.asarray(arr, dtype=np.float32)
+        else:
+            clean_top = top[7:] if top.startswith("module.") else top
+            flat[clean_top] = np.asarray(sub, dtype=np.float32)
+    return flat
+
+
+def collect_folded_weights_numpy(flat_state: Dict[str, np.ndarray]) -> Dict[str, np.ndarray]:
+    """Fold all `weight_g`/`weight_v` pairs in FP32 NumPy and drop unused pooler/trivial norm params."""
     out: Dict[str, np.ndarray] = {}
-
-    for mod_name, mod in model.named_modules():
-        if hasattr(mod, "weight_g") and hasattr(mod, "weight_v"):
-            dim = 0
-            for hook in mod._forward_pre_hooks.values():
-                if hasattr(hook, "dim"):
-                    dim = hook.dim
-            w = torch._weight_norm(mod.weight_v.detach(), mod.weight_g.detach(), dim).cpu().float().numpy()
-            out[f"{mod_name}.weight"] = w
-
-    for name, param in model.state_dict().items():
-        if name.endswith(".weight_g") or name.endswith(".weight_v"):
+    for name, arr in flat_state.items():
+        if name.endswith(".weight_g"):
+            base = name[:-9]
+            v = flat_state[base + ".weight_v"].astype(np.float32, copy=False)
+            g = arr.astype(np.float32, copy=False)
+            norm_axes = tuple(i for i in range(v.ndim) if g.shape[i] == 1)
+            norm = np.sqrt(np.sum(v * v, axis=norm_axes, keepdims=True))
+            out[base + ".weight"] = (v * (g / np.maximum(norm, 1e-12))).astype(np.float32)
+        elif name.endswith(".weight_v") or name.startswith("bert.pooler."):
             continue
-        if name.startswith("bert.pooler."):
-            continue
-        if (
+        elif (
             ".norm.weight" in name
             or ".norm.bias" in name
             or ".norm1.norm." in name
             or ".norm2.norm." in name
-            or (".adain1." in name and ".norm." in name)
-            or (".adain2." in name and ".norm." in name)
+            or ((".adain1." in name or ".adain2." in name) and ".norm." in name)
         ):
-            arr = param.detach().cpu().float()
             if name.endswith(".weight"):
-                assert float((arr - 1.0).abs().max()) == 0.0, f"Non-trivial {name}"
+                assert float(np.max(np.abs(arr - 1.0))) == 0.0, f"Non-trivial {name}"
             else:
-                assert float(arr.abs().max()) == 0.0, f"Non-trivial {name}"
+                assert float(np.max(np.abs(arr))) == 0.0, f"Non-trivial {name}"
             continue
-        out[name] = param.detach().cpu().float().numpy()
-
+        else:
+            out[name] = arr.astype(np.float32, copy=False)
     return out
 
 
@@ -273,34 +337,37 @@ def export_weights(
     dump_fixture: str | Path | None = None,
     fixture_phonemes: str = "həlˈoʊ fɹʌm kəkˈɔːɹoʊ ˌɔn stɹˈɪks hˈeɪloʊ",
 ) -> Path:
-    """Export folded Kokoro-82M FP32 weights into a `.khip` file."""
-    try:
-        from kokoro import KModel, KPipeline
-    except ImportError as exc:
-        raise ImportError(
-            "One-time weight export requires torch and kokoro: `pip install \"roccoro[export]\"`"
-        ) from exc
+    """Export folded Kokoro-82M FP32 weights into a `.khip` file without PyTorch."""
+    from huggingface_hub import hf_hub_download
 
     target = Path(out_path).expanduser() if out_path else cache_dir() / "kokoro_v1_fp32.khip"
-    model = KModel(repo_id=repo_id).eval()
-    weights = collect_folded_weights(model)
+    pth_path = Path(hf_hub_download(repo_id, "kokoro-v1_0.pth"))
+    flat_state = load_kokoro_pth_numpy(pth_path)
+    weights = collect_folded_weights_numpy(flat_state)
     write_khip(target, weights)
     total_bytes = sum(a.nbytes for a in weights.values())
     print(f"Wrote {len(weights)} folded tensors ({total_bytes / (1024*1024):.2f} MiB) -> {target}")
 
-    if voices_dir or dump_fixture:
+    vlist = voices or ["af_heart"]
+    if voices_dir:
+        vdir = Path(voices_dir).expanduser()
+        vdir.mkdir(parents=True, exist_ok=True)
+        for vname in vlist:
+            v = load_voice_pack(vname)
+            vpath = vdir / f"{vname}.bin"
+            np.ascontiguousarray(v, dtype=np.float32).tofile(vpath)
+            print(f"Wrote voice {vname} {list(v.shape)} -> {vpath}")
+
+    if dump_fixture:
+        try:
+            from kokoro import KModel, KPipeline
+        except ImportError as exc:
+            raise ImportError(
+                "--dump-fixture requires PyTorch + kokoro: `pip install \"roccoro[fixture]\"`"
+            ) from exc
+        model = KModel(repo_id=repo_id).eval()
         pipe = KPipeline(lang_code="a", model=False, repo_id=repo_id)
-        vlist = voices or ["af_heart"]
-        if voices_dir:
-            vdir = Path(voices_dir).expanduser()
-            vdir.mkdir(parents=True, exist_ok=True)
-            for vname in vlist:
-                v = pipe.load_voice(vname).detach().cpu().float().reshape(-1, 256).numpy()
-                vpath = vdir / f"{vname}.bin"
-                np.ascontiguousarray(v, dtype=np.float32).tofile(vpath)
-                print(f"Wrote voice {vname} {list(v.shape)} -> {vpath}")
-        if dump_fixture:
-            v = pipe.load_voice(vlist[0])
-            dump_verification_fixture(model, v, fixture_phonemes, Path(dump_fixture).expanduser())
+        v = pipe.load_voice(vlist[0])
+        dump_verification_fixture(model, v, fixture_phonemes, Path(dump_fixture).expanduser())
 
     return target

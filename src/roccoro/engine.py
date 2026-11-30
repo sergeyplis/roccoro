@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import importlib
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,10 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
+import tempfile
 import time
+import urllib.request
 import wave
 import zipfile
 
@@ -204,6 +208,54 @@ def phonemes_to_token_ids(ps: str, vocab: dict[str, int]) -> list[int]:
     return [0, *ids, 0]
 
 
+def _ensure_spacy_en_model(model_name: str = "en_core_web_sm") -> None:
+    """Ensure spaCy's English model is importable even inside ephemeral `uvx` venvs without `pip`."""
+    import spacy
+
+    if spacy.util.is_package(model_name):
+        return
+
+    model_dir = cache_dir() / "spacy_models"
+    if (model_dir / model_name).is_dir():
+        if str(model_dir) not in sys.path:
+            sys.path.insert(0, str(model_dir))
+            importlib.invalidate_caches()
+        if spacy.util.is_package(model_name):
+            return
+
+    parts = spacy.__version__.split(".")
+    mm = f"{parts[0]}.{parts[1]}" if len(parts) >= 2 else "3.8"
+    versions = [f"{mm}.0"]
+    if mm != "3.8":
+        versions.append("3.8.0")
+
+    model_dir.mkdir(parents=True, exist_ok=True)
+    last_err: Exception | None = None
+    for ver in versions:
+        url = (
+            f"https://github.com/explosion/spacy-models/releases/download/"
+            f"{model_name}-{ver}/{model_name}-{ver}-py3-none-any.whl"
+        )
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".whl", delete=False) as tf:
+                tmp_whl = Path(tf.name)
+            try:
+                urllib.request.urlretrieve(url, tmp_whl)
+                with zipfile.ZipFile(tmp_whl, "r") as zf:
+                    zf.extractall(model_dir)
+            finally:
+                tmp_whl.unlink(missing_ok=True)
+            if str(model_dir) not in sys.path:
+                sys.path.insert(0, str(model_dir))
+            importlib.invalidate_caches()
+            if spacy.util.is_package(model_name):
+                return
+        except Exception as exc:
+            last_err = exc
+    if last_err is not None:
+        raise RuntimeError(f"Failed to fetch spaCy model {model_name}: {last_err}") from last_err
+
+
 class MisakiG2P:
     """Lightweight Misaki G2P wrapper matching Kokoro KPipeline tokenization without torch."""
 
@@ -213,6 +265,7 @@ class MisakiG2P:
         lang = aliases.get(lang, lang)
         self.lang_code = lang
         if lang in ("a", "b"):
+            _ensure_spacy_en_model("en_core_web_sm")
             from misaki import en, espeak
 
             try:

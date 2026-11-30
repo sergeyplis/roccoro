@@ -28,33 +28,20 @@ On AMD Strix Halo (`gfx1151` / Radeon 8060S), PyTorch ROCm's MIOpen backend stal
 
 ## Quickstart (AMD Strix Halo / RDNA3 / RDNA3.5 + ROCm)
 
-### 1. Install `roccoro`
+### Instant 1-command `uvx` demo (~95 MB download, zero PyTorch or CUDA!)
+```bash
+uvx roccoro "Hello from Strix Halo at two hundred forty five times real time!" -o hello.wav
+```
+On first run, `roccoro` automatically compiles `roccoro-engine` for your GPU arch (~6 s), downloads & folds `Kokoro-82M` weights in pure NumPy (~199 MiB, zero PyTorch), and caches everything under `~/.cache/roccoro/`.
+
+### Or install permanently with `pip`
 ```bash
 pip install roccoro
-```
+roccoro build            # optional: auto-detects GPU arch via rocminfo (or pass --arch gfx1151)
+roccoro export-weights   # optional: pure-NumPy weight export -> ~/.cache/roccoro/kokoro_v1_fp32.khip
 
-### 2. Build the native HIP binary (auto-detects your GPU arch via `rocminfo`)
-```bash
-roccoro build
-# Or specify explicitly, e.g. Strix Halo (gfx1151) or RX 7900 XTX (gfx1100):
-roccoro build --arch gfx1151
-```
-This compiles `roccoro-engine` and installs it to `~/.cache/roccoro/roccoro-engine`.
-
-### 3. One-time weight export from `hexgrad/Kokoro-82M`
-Only this one-time conversion step needs `torch` + `kokoro` (you can run it in a throwaway venv if you want your inference environment 100% torch-free):
-```bash
-pip install "roccoro[export]"
-roccoro export-weights
-```
-This folds `weight_norm` and writes a compact ~199 MiB 64-byte-aligned `~/.cache/roccoro/kokoro_v1_fp32.khip`.
-
-### 4. Synthesize speech
-```bash
-# CLI (24 kHz WAV)
-roccoro "Hello from Strix Halo at two hundred forty five times real time!" -o hello.wav
-
-# Synthesize a text file with voice blending
+# Synthesize speech (24 kHz WAV)
+roccoro "Hello from Strix Halo!" -o hello.wav
 roccoro --text-file chapter.txt -o chapter.wav --voice af_heart,af_bella --speed 1.0
 
 # Check device, binary, and weights status
