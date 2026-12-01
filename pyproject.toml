@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "roccoro"
-version = "0.1.4"
+version = "0.1.5"
 description = "Native ROCm/HIP Kokoro-82M TTS engine (~245x real-time on AMD Strix Halo / RDNA3+ with zero PyTorch or ONNX Runtime at inference)."
 readme = "README.md"
 license = "MIT"
