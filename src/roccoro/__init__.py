@@ -18,11 +18,12 @@ from .engine import (
     is_available,
     load_kokoro_vocab,
     load_voice_pack,
+    normalize_text,
     phonemes_to_token_ids,
     write_wav,
 )
 
-__version__ = "0.1.4"
+__version__ = "0.1.5"
 
 __all__ = [
     "__version__",
@@ -44,6 +45,7 @@ __all__ = [
     "is_available",
     "load_kokoro_vocab",
     "load_voice_pack",
+    "normalize_text",
     "phonemes_to_token_ids",
     "write_wav",
 ]

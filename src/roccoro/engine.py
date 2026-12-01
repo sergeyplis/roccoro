@@ -411,6 +411,31 @@ class _CtypesEspeakFallback:
         return self.convert_ipa(raw, british=self.british), 2
 
 
+_INTRAWORD_APOS_RE = re.compile(r"(?<=\w)[\u2018\u2019\u2032\u02bc](?=\w)")
+_PLURAL_POSS_RE = re.compile(r"(?<=\w[sSzZ])\u2019(?=$|[\s,.;:!?)\]])")
+
+
+def normalize_text(text: str) -> str:
+    """Normalize typographic apostrophes and non-breaking hyphens for Misaki G2P.
+
+    Prevents Misaki from turning curly-apostrophe contractions (`didn’t` -> `"did"`)
+    and possessives (`Darwin’s` -> `"Darwin ess"`) into mangled pronunciations,
+    while preserving paired `‘single quotes’`.
+    """
+    text = text.replace("\u2011", "-")
+    text = _INTRAWORD_APOS_RE.sub("'", text)
+    if "\u2019" in text:
+        def _fix_plural(m: re.Match[str]) -> str:
+            prefix = text[: m.start()]
+            # Preserve closing curly quote if an opening ‘ is currently open
+            if prefix.count("\u2018") > prefix.count("\u2019"):
+                return m.group(0)
+            return "'"
+
+        text = _PLURAL_POSS_RE.sub(_fix_plural, text)
+    return text
+
+
 class MisakiG2P:
     """Lightweight Misaki G2P wrapper matching Kokoro KPipeline tokenization without torch."""
 
@@ -484,7 +509,7 @@ class MisakiG2P:
         for seg in segments:
             if not seg.strip():
                 continue
-            _, tokens = self.g2p(seg)
+            _, tokens = self.g2p(normalize_text(seg))
             phonemes.extend(self._en_tokenize(tokens))
         return phonemes
 

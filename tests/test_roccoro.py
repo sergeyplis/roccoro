@@ -36,6 +36,14 @@ class TestRoccoro(unittest.TestCase):
         self.assertEqual(_CtypesEspeakFallback.convert_ipa("mˈʌmbl\u0329bˌiː", british=False), "mˈʌmbᵊlbˌi")
         self.assertEqual(_CtypesEspeakFallback.convert_ipa("stɹˈɪks", british=False), "stɹˈɪks")
 
+    def test_normalize_text_fixes_curly_apostrophes_and_preserves_quotes(self):
+        self.assertEqual(
+            roccoro.normalize_text("Darwin\u2019s theory didn\u2019t fail customers\u2019 read\u2011write tests."),
+            "Darwin's theory didn't fail customers' read-write tests.",
+        )
+        # Paired single quotes remain intact
+        self.assertEqual(roccoro.normalize_text("\u2018dogs\u2019 and \u2018hello\u2019"), "\u2018dogs\u2019 and \u2018hello\u2019")
+
     def test_phonemes_to_token_ids(self):
         ids = roccoro.phonemes_to_token_ids("həlˈoʊ", roccoro.BUILTIN_KOKORO_VOCAB)
         self.assertEqual(ids[0], 0)
