@@ -42,7 +42,7 @@ struct RespHeader {
 
 int main(int argc, char** argv) {
     std::string weights_path;
-    size_t arena_mb = 448;
+    size_t arena_mb = 768;
     int default_max_batch = 32;
 
     for (int i = 1; i < argc; ++i) {
@@ -54,7 +54,7 @@ int main(int argc, char** argv) {
             default_max_batch = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
             std::fprintf(stderr,
-                         "Usage: %s --weights <kokoro_v1_fp32.khip> [--arena-mb 448] [--max-batch 32]\n"
+                         "Usage: %s --weights <kokoro_v1_fp32.khip> [--arena-mb 768] [--max-batch 32]\n"
                          "Persistent stdin/stdout binary worker for mumblebee --backend hip-native.\n",
                          argv[0]);
             return 0;

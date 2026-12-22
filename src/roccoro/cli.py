@@ -76,7 +76,7 @@ def _cmd_synth(argv: list[str]) -> int:
     ap.add_argument("--lang", default="a", help="Language code: 'a' (US English) or 'b' (UK English)")
     ap.add_argument("--speed", type=float, default=1.0, help="Speech speed multiplier (default: 1.0)")
     ap.add_argument("--pause", type=float, default=0.0, help="Optional silence gap in seconds between chunks")
-    ap.add_argument("--arena-mb", type=int, default=448, help="GPU scratch arena size in MiB (default: 448)")
+    ap.add_argument("--arena-mb", type=int, default=768, help="GPU scratch arena size in MiB (default: 768)")
     ap.add_argument("--max-batch", type=int, default=32, help="Max dynamic batch size (default: 32)")
     ap.add_argument("--binary", type=Path, default=None, help="Path to roccoro-engine binary")
     ap.add_argument("--weights", type=Path, default=None, help="Path to kokoro_v1_fp32.khip weights")

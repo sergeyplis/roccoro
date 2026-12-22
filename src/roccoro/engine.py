@@ -579,7 +579,7 @@ class KokoroEngine:
         lang_code: str = "a",
         binary_path: str | Path | None = None,
         weights_path: str | Path | None = None,
-        arena_mb: int = 448,
+        arena_mb: int = 768,
         max_batch: int = 32,
         wave_size: int = 64,
     ):
@@ -682,6 +682,25 @@ class KokoroEngine:
     def phonemize_batch(self, batch_text: str) -> list[str]:
         return self.g2p.phonemize_batch(batch_text)
 
+    def _format_worker_error(self, exc: BaseException) -> str:
+        proc = self._proc
+        if proc is None:
+            return f"roccoro-engine failed: {exc}"
+        rc = proc.poll()
+        if rc is None:
+            try:
+                rc = proc.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                rc = None
+        err = ""
+        if proc.stderr is not None:
+            try:
+                err = proc.stderr.read().decode("utf-8", errors="replace").strip()
+            except Exception:
+                pass
+        prefix = f"roccoro-engine exited unexpectedly (code={rc}): {exc}" if rc is not None else f"roccoro-engine failed: {exc}"
+        return f"{prefix}\n{err}" if err else prefix
+
     def synthesize_phonemes(
         self,
         phonemes_list: list[str],
@@ -693,7 +712,7 @@ class KokoroEngine:
         if n == 0:
             return []
         if self._proc is None or self._proc.poll() is not None:
-            raise RuntimeError("roccoro-engine worker is not running")
+            raise RuntimeError(self._format_worker_error(RuntimeError("roccoro-engine worker is not running")))
 
         lengths = [len(p) for p in phonemes_list]
         results: list[np.ndarray] = [np.zeros(0, dtype=np.float32) for _ in range(n)]
@@ -734,9 +753,12 @@ class KokoroEngine:
                     base_seed=self._seed_counter,
                 )
                 self._seed_counter += end - start
-                self._proc.stdin.write(frame)
-                self._proc.stdin.flush()
-                waves = decode_response_frame(self._proc.stdout)
+                try:
+                    self._proc.stdin.write(frame)
+                    self._proc.stdin.flush()
+                    waves = decode_response_frame(self._proc.stdout)
+                except (EOFError, BrokenPipeError, OSError) as exc:
+                    raise RuntimeError(self._format_worker_error(exc)) from exc
                 for idx, arr in zip(valid_indices[start:end], waves):
                     results[idx] = arr
                     done_chunks += 1

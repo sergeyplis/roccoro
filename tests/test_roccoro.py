@@ -165,6 +165,37 @@ class TestRoccoro(unittest.TestCase):
             self.assertEqual(raw[:4], b"KHIP")
             self.assertGreater(len(raw), 16 + 2 * 168)
 
+    def test_default_arena_mb_and_stderr_surfaced_on_eof(self):
+        import inspect
+
+        sig = inspect.signature(roccoro.KokoroEngine.__init__)
+        self.assertGreaterEqual(sig.parameters["arena_mb"].default, 768)
+
+        eng = object.__new__(roccoro.KokoroEngine)
+        eng.max_batch = 32
+        eng.wave_size = 64
+        eng._seed_counter = 1
+        eng.vocab = roccoro.BUILTIN_KOKORO_VOCAB
+        eng.pack_np = np.zeros((510, 256), dtype=np.float32)
+
+        class _DeadProc:
+            def __init__(self):
+                self._rc = None
+                self.stdin = io.BytesIO()
+                self.stdout = io.BytesIO(b"")  # immediate EOF
+                self.stderr = io.BytesIO(b"kokoro_hip_cli error: arena OOM (f16): need 453 MiB, cap 448 MiB\n")
+
+            def poll(self):
+                return self._rc
+
+            def wait(self, timeout=None):
+                self._rc = 1
+                return 1
+
+        eng._proc = _DeadProc()
+        with self.assertRaisesRegex(RuntimeError, r"(?s)code=1.*arena OOM \(f16\): need 453 MiB"):
+            eng.synthesize_phonemes(["həlO"], show_progress=False)
+
 
 if __name__ == "__main__":
     unittest.main()
