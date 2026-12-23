@@ -196,6 +196,32 @@ class TestRoccoro(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, r"(?s)code=1.*arena OOM \(f16\): need 453 MiB"):
             eng.synthesize_phonemes(["həlO"], show_progress=False)
 
+    def test_patch_lexicon_fixes_corrupted_misaki_entries(self):
+        class _Lex:
+            def __init__(self):
+                self.golds = {
+                    "imagines": "ɪmˈAʤənˌiz",
+                    "Imagines": "ɪmˈAʤənˌiz",
+                    "paralyzes": "pəɹˈæləsiz",
+                    "dives": "dˈIvˌiz",
+                }
+                self.silvers = {"dives": "dˈIvˌiz", "Dives": "dˈIvˌiz"}
+
+        lex_us = _Lex()
+        roccoro.MisakiG2P._patch_lexicon(lex_us, british=False)
+        self.assertEqual(lex_us.golds["imagines"], "ɪmˈæʤənz")
+        self.assertEqual(lex_us.golds["Imagines"], "ɪmˈæʤənz")
+        self.assertEqual(lex_us.golds["paralyzes"], "pˈɛɹəlˌIzəz")
+        self.assertEqual(lex_us.golds["dives"], "dˈIvz")
+        self.assertEqual(lex_us.silvers["dives"], "dˈIvz")
+        self.assertEqual(lex_us.silvers["Dives"], "dˈIvz")
+
+        lex_uk = _Lex()
+        roccoro.MisakiG2P._patch_lexicon(lex_uk, british=True)
+        self.assertEqual(lex_uk.golds["imagines"], "ɪmˈaʤɪnz")
+        self.assertEqual(lex_uk.golds["paralyzes"], "pˈaɹəlIzɪz")
+        self.assertEqual(lex_uk.golds["dives"], "dˈIvz")
+
 
 if __name__ == "__main__":
     unittest.main()

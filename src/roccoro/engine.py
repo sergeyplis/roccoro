@@ -436,6 +436,19 @@ def normalize_text(text: str) -> str:
     return text
 
 
+_MISAKI_GOLD_FIXES_US: dict[str, str] = {
+    # Misaki ships Latin/noun plurals overwriting common English verbs (e.g. "im-AY-gin-eez").
+    "imagines": "ɪmˈæʤənz",
+    "paralyzes": "pˈɛɹəlˌIzəz",
+    "dives": "dˈIvz",
+}
+_MISAKI_GOLD_FIXES_UK: dict[str, str] = {
+    "imagines": "ɪmˈaʤɪnz",
+    "paralyzes": "pˈaɹəlIzɪz",
+    "dives": "dˈIvz",
+}
+
+
 class MisakiG2P:
     """Lightweight Misaki G2P wrapper matching Kokoro KPipeline tokenization without torch."""
 
@@ -453,10 +466,23 @@ class MisakiG2P:
             except Exception:
                 fallback = None
             self.g2p = en.G2P(trf=False, british=(lang == "b"), fallback=fallback, unk="")
+            self._patch_lexicon(self.g2p.lexicon, british=(lang == "b"))
         else:
             raise ValueError(
                 f"MisakiG2P currently supports English lang codes ('a', 'b'); got {lang_code!r}"
             )
+
+    @staticmethod
+    def _patch_lexicon(lexicon, british: bool = False) -> None:
+        fixes = _MISAKI_GOLD_FIXES_UK if british else _MISAKI_GOLD_FIXES_US
+        golds = getattr(lexicon, "golds", None)
+        silvers = getattr(lexicon, "silvers", None)
+        for word, ipa in fixes.items():
+            for key in (word, word.capitalize()):
+                if isinstance(golds, dict) and key in golds:
+                    golds[key] = ipa
+                if isinstance(silvers, dict) and key in silvers:
+                    silvers[key] = ipa
 
     @staticmethod
     def _tokens_to_ps(tokens) -> str:
